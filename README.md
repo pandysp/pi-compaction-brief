@@ -5,7 +5,7 @@ When a saved [pi](https://pi.dev) conversation gets too long, keep the user's re
 ## Install
 
 ```sh
-pi install git:github.com/pandysp/pi-compaction-brief@v0.2.0
+pi install git:github.com/pandysp/pi-compaction-brief@v0.3.0
 ```
 
 Start a new session or `/reload`. Use a **saved** session, not `--no-session`. If you previously installed a loose copy, disable that copy first; use one compaction handler at a time.
@@ -16,12 +16,14 @@ Suppose you said *“Use SQLite”* and later *“Correction: use Postgres. The 
 
 - The user-message block is capped at **15,000 characters**, including its markers. Over the cap, keep the first and newest messages, clip long pastes in the middle, and mark gaps. Injected Hydra notes are excluded; recognized skill and cross-session wrappers are shortened.
 - The model sees the older conversation, the previous brief if any, and the recent messages pi will keep. It writes a handoff covering decisions, constraints, dead ends, and next steps. Modified paths are appended. On another compaction, the extension rebuilds the copied history rather than nesting it.
+- **How the brief is requested (v0.3.0):** the extension remembers the last request pi sent and asks for the brief as one more turn of that same conversation. While the provider's prompt cache is warm, almost all of it is read from the cache, about a tenth of the normal input price. In a test on three Opus 5.5 sessions (102k, 248k and 623k tokens), 98%, 90% and 99% was read from cache, and the brief cost $0.07, $0.28 and $0.19, against $0.16, $0.51 and $1.56 with v0.2.0. The model also sees full tool output, not the first 2,000 characters. After each compaction a notice shows how much was read from the cache.
+- **When the cache is cold** (for example a session left idle past the cache lifetime), the same request is sent at full price, which is about 3–5× the v0.2.0 price. On a context overflow, or when no request was sent since pi started, the model changed or the conversation changed since that request, the v0.2.0 text brief runs instead, with a notice.
 - **Data flow:** the selected provider receives conversation text and the local path to the session file. With a hosted model, these leave your machine. The stored brief also includes the path for retrieving omitted detail. This is not a redaction tool.
 
 If the model fails, compaction is cancelled rather than silently switching prompts. Fix the cause and retry `/compact`; repeated failures can leave you with a full context. To use pi's default for one session, set `PI_COMPACTION_BRIEF=off` when starting pi. To uninstall:
 
 ```sh
-pi remove git:github.com/pandysp/pi-compaction-brief@v0.2.0
+pi remove git:github.com/pandysp/pi-compaction-brief@v0.3.0
 ```
 
 ## Tests and evidence

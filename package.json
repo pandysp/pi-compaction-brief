@@ -20,7 +20,7 @@
     "@types/node": "^24",
     "typescript": "^5.9"
   },
-  "version": "0.2.0",
+  "version": "0.3.0",
   "license": "MIT",
   "description": "Keep user requests and a handoff brief when pi compacts a saved session.",
   "repository": "github:pandysp/pi-compaction-brief",

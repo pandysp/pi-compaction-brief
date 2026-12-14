@@ -1,6 +1,7 @@
 import type { AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import {
 	type Api,
+	type AssistantMessage,
 	contentText,
 	type Model,
 	normalizeContext,
@@ -104,23 +105,16 @@ const BLOCK_INTRO =
 const BLOCK_OPEN = "<user-messages";
 const BLOCK_CLOSE = "</user-messages>";
 
-export async function summarize(
-	preparation: CompactionPreparation,
-	opts: SummarizeOptions,
-): Promise<SummarizeResult> {
+// userBlock, assemble and checkedText split out for the cached path; 2026-12-14, pi session pi-compaction-research.
+/** The verbatim user-message block for this cut. */
+export function userBlock(preparation: CompactionPreparation, opts: Pick<SummarizeOptions, "branchEntries" | "sessionFile">): string {
 	const keptIndex = opts.branchEntries.findIndex((e) => e.id === preparation.firstKeptEntryId);
 	if (keptIndex < 0) throw new Error(`Compaction: firstKeptEntryId ${preparation.firstKeptEntryId} is not on the branch`);
-	const block = verbatimBlock(
-		userMessages(opts.branchEntries, keptIndex),
-		opts.sessionFile,
-	);
+	return verbatimBlock(userMessages(opts.branchEntries, keptIndex), opts.sessionFile);
+}
 
-	const previousSummary =
-		preparation.previousSummary === undefined ? undefined : stripVerbatimBlock(preparation.previousSummary);
-	const prompt = withCustomInstructions(BRIEF_PROMPT, opts.customInstructions);
-	const input = `${buildInput(preparation, previousSummary, opts.branchEntries)}${block}\n\n<session-file>${opts.sessionFile}</session-file>\n\n${prompt}`;
-	const { text, usage } = await completeOnce(input, opts);
-
+/** The stored checkpoint: header, verbatim block, the model-written brief and the modified files. */
+export function assemble(text: string, block: string, preparation: CompactionPreparation, opts: Pick<SummarizeOptions, "branchEntries" | "sessionFile">): { summary: string; details: CompactionFiles } {
 	const files = mergeFiles(preparation, opts.branchEntries);
 	const summary = [
 		"# Context brief (written at compaction)",
@@ -136,7 +130,22 @@ export async function summarize(
 		text.trim(),
 		files.modifiedFiles.length ? `\n\n<modified-files>\n${files.modifiedFiles.join("\n")}\n</modified-files>` : "",
 	].join("\n");
-	return { summary, written: text.trim(), usage, details: files };
+	return { summary, details: files };
+}
+
+export async function summarize(
+	preparation: CompactionPreparation,
+	opts: SummarizeOptions,
+): Promise<SummarizeResult> {
+	const block = userBlock(preparation, opts);
+
+	const previousSummary =
+		preparation.previousSummary === undefined ? undefined : stripVerbatimBlock(preparation.previousSummary);
+	const prompt = withCustomInstructions(BRIEF_PROMPT, opts.customInstructions);
+	const input = `${buildInput(preparation, previousSummary, opts.branchEntries)}${block}\n\n<session-file>${opts.sessionFile}</session-file>\n\n${prompt}`;
+	const { text, usage } = await completeOnce(input, opts);
+	const { summary, details } = assemble(text, block, preparation, opts);
+	return { summary, written: text.trim(), usage, details };
 }
 
 // ============================================================================
@@ -304,13 +313,18 @@ async function completeOnce(
 		opts.retry,
 		opts.signal,
 	);
+	return { text: checkedText(response), usage: response.usage };
+}
+
+/** The brief's text, or a loud error: no fallback to another prompt. */
+export function checkedText(response: AssistantMessage): string {
 	if (response.stopReason === "aborted") throw new Error(`Compaction brief aborted`);
 	if (response.stopReason === "error") throw new Error(`Compaction brief failed: ${response.errorMessage || "Unknown error"}`);
 	if (response.stopReason === "length") throw new Error(`Compaction brief failed: hit the token cap, output is incomplete`);
-	if (response.content.some((block) => block.type === "toolCall")) throw new Error(`Compaction brief attempted to call a tool`);
+	if (response.stopReason === "toolUse" || response.content.some((block) => block.type === "toolCall")) throw new Error(`Compaction brief attempted to call a tool`);
 	const text = contentText(response.content);
 	if (!text.trim()) throw new Error(`Compaction brief returned no text`);
-	return { text, usage: response.usage };
+	return text;
 }
 
 function mergeFiles(preparation: CompactionPreparation, entries: SessionEntry[]): CompactionFiles {
