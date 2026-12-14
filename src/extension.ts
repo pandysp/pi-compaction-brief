@@ -2,10 +2,10 @@
 // The brief is written as one more turn of the conversation pi last sent, so the provider's prompt cache serves it.
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Api, Model } from "@earendil-works/pi-ai";
-import { retryAssistantCall } from "@earendil-works/pi-ai";
+import { isContextOverflow, retryAssistantCall } from "@earendil-works/pi-ai";
 import { convertToLlm, type ExtensionAPI, type SessionEntry, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { assemble, BRIEF_PROMPT, checkedText, summarize, userBlock } from "./brief.ts";
-import { fillFromCaptured, type KeptStart, keptStart, type Payload, trailingMessages } from "./cached.ts";
+import { type KeptStart, keptStart, type Payload, summaryPayload, trailingMessages } from "./cached.ts";
 
 /** Must occur in BRIEF_PROMPT (checked by test/cached.test.ts). */
 export const KEPT_PHRASE = "The messages in <kept-messages> also stay";
@@ -39,23 +39,27 @@ ${prompt}${focus}`;
 /**
  * The messages to send before the instruction, or why the text brief runs instead: overflow (the whole conversation
  * doesn't fit, by definition), or no usable capture (none since start or resume, another model, or the conversation
- * changed since: a compaction, a moved branch), where the cache is cold or unusable anyway.
+ * changed since: a compaction, a moved branch), where the cache is cold or unusable anyway, or no text marks the cut.
  */
 export function conversationToSend(
 	reason: string,
 	captured: Captured | undefined,
 	model: Pick<Model<Api>, "provider" | "id" | "api">,
 	branchEntries: SessionEntry[],
-): { messages: AgentMessage[]; request: Captured } | { why: string } {
+	firstKeptEntryId: string,
+): { messages: AgentMessage[]; request: Captured; kept: KeptStart } | { why: string } {
 	if (reason === "overflow") return { why: "the context overflowed" };
 	// Measured only on Anthropic. Codex shares a provider session (continuation state) by session id, which a
 	// replayed summary request could disturb; pi-hydra needed a fallback and tripwire there (its docs/architecture.md).
-	if (model.api !== "anthropic-messages") return { why: `the cached path is only used for Anthropic models, not ${model.api}` };
+	if (model.provider !== "anthropic" || model.api !== "anthropic-messages") return { why: `the cached path is only used for Anthropic models, not ${model.provider}` };
 	if (!captured) return { why: "no request sent since pi started" };
 	if (captured.model.provider !== model.provider || captured.model.id !== model.id) return { why: "the model changed since the last request" };
 	const trailing = trailingMessages(branchEntries, captured.transcript);
 	if (!trailing) return { why: "the conversation changed since the last request" };
-	return { messages: [...captured.transcript, ...trailing], request: captured };
+	const messages = [...captured.transcript, ...trailing];
+	const kept = keptStart(branchEntries, firstKeptEntryId, messages);
+	if (!kept) return { why: "the first kept message has no text to mark where the brief ends" };
+	return { messages, request: captured, kept };
 }
 
 export default function (pi: ExtensionAPI) {
@@ -87,9 +91,8 @@ export default function (pi: ExtensionAPI) {
 			if (!sessionFile) throw new Error("session has no file (in-memory session); the brief needs its path");
 			const retry = SettingsManager.create(ctx.cwd).getRetrySettings();
 
-			const route = conversationToSend(event.reason, captured, selected, branchEntries);
-			if ("why" in route) {
-				ctx.ui.notify(`Compaction brief: text path at full price, because ${route.why}`, "info");
+			const textBrief = async (why: string) => {
+				ctx.ui.notify(`Compaction brief: text path at full price, because ${why}`, "info");
 				const result = await summarize(preparation, {
 					model: auth.baseUrl ? { ...selected, baseUrl: auth.baseUrl } : selected,
 					apiKey: auth.apiKey,
@@ -104,10 +107,12 @@ export default function (pi: ExtensionAPI) {
 					customInstructions,
 				});
 				return { compaction: { summary: result.summary, firstKeptEntryId: preparation.firstKeptEntryId, tokensBefore: preparation.tokensBefore, usage: result.usage, details: result.details } };
-			}
+			};
 
-			const { messages: sent, request } = route;
-			const kept = keptStart(branchEntries, preparation.firstKeptEntryId, sent);
+			const route = conversationToSend(event.reason, captured, selected, branchEntries, preparation.firstKeptEntryId);
+			if ("why" in route) return await textBrief(route.why);
+
+			const { messages: sent, request, kept } = route;
 			const opts = { sessionFile, branchEntries };
 			const block = userBlock(preparation, opts);
 			const instruction: AgentMessage = {
@@ -121,13 +126,18 @@ export default function (pi: ExtensionAPI) {
 						.streamSimple(request.model, { messages: convertToLlm([...sent, instruction]) }, {
 							reasoning: ctx.thinkingLevel === "off" ? undefined : ctx.thinkingLevel,
 							sessionId: ctx.sessionManager.getSessionId(),
+							// Like pi's cache warming: a one-off request must not continue or replace the session's Anthropic thread.
+							disableContinuation: true,
 							signal,
-							onPayload: (params: unknown) => fillFromCaptured(params, request.payload),
+							onPayload: (params: unknown) => summaryPayload(params, request.payload),
 						})
 						.result(),
 				retry,
 				signal,
 			);
+			// Out of room near the window limit: the answer hit its limit, or pi-ai recognizes a context overflow.
+			if (response.stopReason === "length" || isContextOverflow(response, request.model.contextWindow))
+				return await textBrief("the cached request ran out of room");
 			const text = checkedText(response);
 			const { summary, details } = assemble(text, block, preparation, opts);
 			const { input, cacheRead, cacheWrite } = response.usage;

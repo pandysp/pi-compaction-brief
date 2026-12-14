@@ -1,6 +1,6 @@
 // Adapted 2026-12-12 and 2026-12-14 by pi session pi-compaction-research.
 // Adapted from pi-cached-compaction (MIT, Nico Bailon, commit e1e20de, cached-request.ts): trailingMessages,
-// keptStart and the payload fill, without its byte-for-byte prefix check (policy (d): cacheRead is the proof).
+// keptStart, without its byte-for-byte prefix check (policy (d): the share read from cache is the proof).
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { contentText, type Message } from "@earendil-works/pi-ai";
 import { buildSessionProjection, convertToLlm, sessionEntryToContextMessages, type SessionEntry } from "@earendil-works/pi-coding-agent";
@@ -57,8 +57,12 @@ export interface KeptStart {
 	count: number;
 }
 
-/** Text that marks where the kept messages start in the conversation being sent. Throws if none has text. */
-export function keptStart(entries: SessionEntry[], firstKeptEntryId: string, conversation: AgentMessage[]): KeptStart {
+/**
+ * Text that marks where the kept messages start in the conversation being sent. Undefined when no unambiguous text
+ * marker exists (the first kept message has no text, or it is not in the conversation); the caller then uses the
+ * text brief. Throws only if firstKeptEntryId is not on the branch at all.
+ */
+export function keptStart(entries: SessionEntry[], firstKeptEntryId: string, conversation: AgentMessage[]): KeptStart | undefined {
 	const projected = buildSessionProjection(entries).entries;
 	const start = projected.findIndex((entry) => entry.sourceEntry.id === firstKeptEntryId);
 	if (start === -1) throw new Error(`cached brief: ${firstKeptEntryId} is not in the session projection`);
@@ -68,17 +72,20 @@ export function keptStart(entries: SessionEntry[], firstKeptEntryId: string, con
 		at = sent.findLastIndex((candidate) => sameMessage(candidate, message));
 		if (at !== -1) break;
 	}
-	if (at === -1) throw new Error("cached brief: no kept message was found in the conversation being sent");
+	if (at === -1) return undefined;
 	const previews = convertToLlm(sent.slice(at)).map(messagePreview);
 	const text = previews[0];
-	if (!text) throw new Error("cached brief: the first kept message has no text to mark the cut");
+	if (!text) return undefined;
 	return { text, fromEnd: previews.filter((preview) => preview === text).length, count: previews.length };
 }
 
-/** Fill fields the summary request lacks (system prompt, tools, …) from the captured payload. No prefix check. */
-export function fillFromCaptured(params: unknown, captured: Payload): Payload {
-	if (typeof params !== "object" || params === null || Array.isArray(params)) throw new Error("cached brief: provider payload is not an object");
-	const built = params as Payload;
-	const missing = Object.keys(captured).filter((field) => !(field in built));
-	return { ...built, ...Object.fromEntries(missing.map((field) => [field, captured[field]])) };
+/**
+ * The summary request: every field of the request pi last sent (system prompt, tools, thinking and effort settings,
+ * whatever other extensions set), with only `messages` and `max_tokens` from the request built for the summary
+ * (pi's own conversion of the same messages plus the instruction, and the summary's output limit).
+ */
+export function summaryPayload(built: unknown, captured: Payload): Payload {
+	if (typeof built !== "object" || built === null || Array.isArray(built)) throw new Error("cached brief: provider payload is not an object");
+	const { messages, max_tokens } = built as Payload;
+	return { ...Object.fromEntries(Object.entries(captured).filter(([key]) => key !== "messages" && key !== "max_tokens")), messages, max_tokens };
 }
