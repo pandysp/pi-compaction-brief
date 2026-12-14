@@ -5,7 +5,7 @@ When a saved [pi](https://pi.dev) conversation gets too long, keep the user's re
 ## Install
 
 ```sh
-pi install git:github.com/pandysp/pi-compaction-brief@v0.3.0
+pi install git:github.com/pandysp/pi-compaction-brief@v0.3.1
 ```
 
 Start a new session or `/reload`. Use a **saved** session, not `--no-session`. If you previously installed a loose copy, disable that copy first; use one compaction handler at a time.
@@ -24,7 +24,7 @@ Suppose you said *“Use SQLite”* and later *“Correction: use Postgres. The 
 If the model fails for any other reason (an error, a tool call, an empty answer), compaction is cancelled rather than silently switching prompts. Fix the cause and retry `/compact`; repeated failures can leave you with a full context. To use pi's default for one session, set `PI_COMPACTION_BRIEF=off` when starting pi. To uninstall:
 
 ```sh
-pi remove git:github.com/pandysp/pi-compaction-brief@v0.3.0
+pi remove git:github.com/pandysp/pi-compaction-brief@v0.3.1
 ```
 
 ## Tests and evidence
