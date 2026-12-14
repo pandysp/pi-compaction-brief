@@ -45,10 +45,13 @@ ${prompt}${focus}`;
 export function conversationToSend(
 	reason: string,
 	captured: Captured | undefined,
-	model: Pick<Model<Api>, "provider" | "id">,
+	model: Pick<Model<Api>, "provider" | "id" | "api">,
 	branchEntries: SessionEntry[],
 ): { messages: AgentMessage[]; request: Captured } | { why: string } {
 	if (reason === "overflow") return { why: "the context overflowed" };
+	// Measured only on Anthropic. Codex shares a provider session (continuation state) by session id, which a
+	// replayed summary request could disturb; pi-hydra needed a fallback and tripwire there (its docs/architecture.md).
+	if (model.api !== "anthropic-messages") return { why: `the cached path is only used for Anthropic models, not ${model.api}` };
 	if (!captured) return { why: "no request sent since pi started" };
 	if (captured.model.provider !== model.provider || captured.model.id !== model.id) return { why: "the model changed since the last request" };
 	const trailing = trailingMessages(branchEntries, captured.transcript);

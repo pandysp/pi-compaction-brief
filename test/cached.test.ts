@@ -27,7 +27,7 @@ function session() {
 	const entries = [user("first task"), assistant("done one"), user("second task"), assistant("done two"), user("ok?"), assistant("ok")];
 	return { entries, sent: entries.slice(0, 5).map(msg) }; // the last request carried messages 1-5; its reply is entry 6
 }
-const model = { provider: "faux", id: "faux-1" };
+const model = { provider: "faux", id: "faux-1", api: "anthropic-messages" };
 const captured = (transcript: AgentMessage[], m = model): Captured => ({ transcript, payload: {}, model: m as Captured["model"] });
 
 test("BRIEF_PROMPT still contains the phrase the cached instruction rewrites", () => {
@@ -75,8 +75,9 @@ test("routing: overflow, no capture, another model and a moved branch take the t
 	const why = (r: ReturnType<typeof conversationToSend>) => ("why" in r ? r.why : "sent");
 	assert.match(why(conversationToSend("overflow", captured(sent), model, entries)), /overflowed/);
 	assert.match(why(conversationToSend("manual", undefined, model, entries)), /no request/);
-	assert.match(why(conversationToSend("threshold", captured(sent, { provider: "faux", id: "other" }), model, entries)), /model changed/);
+	assert.match(why(conversationToSend("threshold", captured(sent, { ...model, id: "other" }), model, entries)), /model changed/);
 	assert.match(why(conversationToSend("manual", captured(sent), model, entries.slice(0, 3))), /conversation changed/);
+	assert.match(why(conversationToSend("manual", captured(sent), { ...model, api: "openai-codex-responses" }, entries)), /only used for Anthropic/);
 });
 
 test("routing: a usable capture sends the captured messages plus the trailing reply", () => {
