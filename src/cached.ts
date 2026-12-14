@@ -1,4 +1,4 @@
-// Adapted 2026-12-12 (spike), adapted for v0.3.0 2026-12-14, pi session pi-compaction-research. Not released yet.
+// Adapted 2026-12-12 and 2026-12-14 by pi session pi-compaction-research.
 // Adapted from pi-cached-compaction (MIT, Nico Bailon, commit e1e20de, cached-request.ts): trailingMessages,
 // keptStart and the payload fill, without its byte-for-byte prefix check (policy (d): cacheRead is the proof).
 import type { AgentMessage } from "@earendil-works/pi-agent-core";

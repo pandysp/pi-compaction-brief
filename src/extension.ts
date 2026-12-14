@@ -1,6 +1,5 @@
-// Rewritten 2026-12-14 by pi session pi-compaction-research (policy (d), Andy 2026-12-12/14).
+// Rewritten 2026-12-14 by pi session pi-compaction-research.
 // The brief is written as one more turn of the conversation pi last sent, so the provider's prompt cache serves it.
-// Overflow, and (pending Andy's answer) a session with no captured request, use the text brief from v0.2.0.
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { retryAssistantCall } from "@earendil-works/pi-ai";
