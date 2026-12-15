@@ -1,4 +1,4 @@
-// Rewritten 2026-12-14 by pi session pi-compaction-research.
+// Rewritten 2026-12-14 by pi session pi-compaction-research; images.blockImages route added the same day (v0.3.2).
 // The brief is written as one more turn of the conversation pi last sent, so the provider's prompt cache serves it.
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Api, Model } from "@earendil-works/pi-ai";
@@ -39,7 +39,8 @@ ${prompt}${focus}`;
 /**
  * The messages to send before the instruction, or why the text brief runs instead: overflow (the whole conversation
  * doesn't fit, by definition), or no usable capture (none since start or resume, another model, or the conversation
- * changed since: a compaction, a moved branch), where the cache is cold or unusable anyway, or no text marks the cut.
+ * changed since: a compaction, a moved branch), where the cache is cold or unusable anyway, or no text marks the cut,
+ * or pi's images.blockImages is on and the conversation contains an image.
  */
 export function conversationToSend(
 	reason: string,
@@ -47,6 +48,7 @@ export function conversationToSend(
 	model: Pick<Model<Api>, "provider" | "id" | "api">,
 	branchEntries: SessionEntry[],
 	firstKeptEntryId: string,
+	blockImages: boolean,
 ): { messages: AgentMessage[]; request: Captured; kept: KeptStart } | { why: string } {
 	if (reason === "overflow") return { why: "the context overflowed" };
 	// Measured only on Anthropic. Codex shares a provider session (continuation state) by session id, which a
@@ -57,6 +59,10 @@ export function conversationToSend(
 	const trailing = trailingMessages(branchEntries, captured.transcript);
 	if (!trailing) return { why: "the conversation changed since the last request" };
 	const messages = [...captured.transcript, ...trailing];
+	// pi replaces images only inside its own request conversion, which extensions can't reach. The text brief sends
+	// text only, so it keeps the setting without copying pi's replacement.
+	if (blockImages && convertToLlm(messages).some((m) => m.role !== "assistant" && Array.isArray(m.content) && m.content.some((c) => c.type === "image")))
+		return { why: "images are blocked (images.blockImages) and the conversation contains one" };
 	const kept = keptStart(branchEntries, firstKeptEntryId, messages);
 	if (!kept) return { why: "the first kept message has no text to mark where the brief ends" };
 	return { messages, request: captured, kept };
@@ -89,7 +95,8 @@ export default function (pi: ExtensionAPI) {
 			if (!auth.ok) throw new Error(`no credentials for ${selected.provider}/${selected.id}: ${auth.error}`);
 			const sessionFile = ctx.sessionManager.getSessionFile();
 			if (!sessionFile) throw new Error("session has no file (in-memory session); the brief needs its path");
-			const retry = SettingsManager.create(ctx.cwd).getRetrySettings();
+			const settings = SettingsManager.create(ctx.cwd);
+			const retry = settings.getRetrySettings();
 
 			const textBrief = async (why: string) => {
 				ctx.ui.notify(`Compaction brief: text path at full price, because ${why}`, "info");
@@ -109,7 +116,7 @@ export default function (pi: ExtensionAPI) {
 				return { compaction: { summary: result.summary, firstKeptEntryId: preparation.firstKeptEntryId, tokensBefore: preparation.tokensBefore, usage: result.usage, details: result.details } };
 			};
 
-			const route = conversationToSend(event.reason, captured, selected, branchEntries, preparation.firstKeptEntryId);
+			const route = conversationToSend(event.reason, captured, selected, branchEntries, preparation.firstKeptEntryId, settings.getBlockImages());
 			if ("why" in route) return await textBrief(route.why);
 
 			const { messages: sent, request, kept } = route;

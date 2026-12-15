@@ -75,17 +75,17 @@ test("keptStart marks the first kept message and counts repeats from the end", (
 test("routing: overflow, no capture, another model and a moved branch take the text brief", () => {
 	const { entries, sent } = session();
 	const why = (r: ReturnType<typeof conversationToSend>) => ("why" in r ? r.why : "sent");
-	assert.match(why(conversationToSend("overflow", captured(sent), model, entries, entries[2].id)), /overflowed/);
-	assert.match(why(conversationToSend("manual", undefined, model, entries, entries[2].id)), /no request/);
-	assert.match(why(conversationToSend("threshold", captured(sent, { ...model, id: "other" }), model, entries, entries[2].id)), /model changed/);
-	assert.match(why(conversationToSend("manual", captured(sent), model, entries.slice(0, 3), entries[2].id)), /conversation changed/);
-	assert.match(why(conversationToSend("manual", captured(sent), { ...model, api: "openai-codex-responses" }, entries, entries[2].id)), /only used for Anthropic/);
+	assert.match(why(conversationToSend("overflow", captured(sent), model, entries, entries[2].id, false)), /overflowed/);
+	assert.match(why(conversationToSend("manual", undefined, model, entries, entries[2].id, false)), /no request/);
+	assert.match(why(conversationToSend("threshold", captured(sent, { ...model, id: "other" }), model, entries, entries[2].id, false)), /model changed/);
+	assert.match(why(conversationToSend("manual", captured(sent), model, entries.slice(0, 3), entries[2].id, false)), /conversation changed/);
+	assert.match(why(conversationToSend("manual", captured(sent), { ...model, api: "openai-codex-responses" }, entries, entries[2].id, false)), /only used for Anthropic/);
 });
 
 test("routing: a usable capture sends the captured messages plus the trailing reply", () => {
 	const { entries, sent } = session();
 	for (const reason of ["manual", "threshold"]) {
-		const out = conversationToSend(reason, captured(sent), model, entries, entries[2].id);
+		const out = conversationToSend(reason, captured(sent), model, entries, entries[2].id, false);
 		assert.ok("messages" in out, reason);
 		assert.equal(out.messages.length, 6, reason);
 		assert.equal(out.messages.at(-1), msg(entries[5]));
@@ -108,13 +108,27 @@ test("summaryPayload takes every field but messages and max_tokens from the capt
 
 test("routing: only the anthropic provider takes the cached path, not gateways with the same API", () => {
 	const { entries, sent } = session();
-	const r = conversationToSend("manual", captured(sent, { ...model, provider: "openrouter" }), { ...model, provider: "openrouter" }, entries, entries[2].id);
+	const r = conversationToSend("manual", captured(sent, { ...model, provider: "openrouter" }), { ...model, provider: "openrouter" }, entries, entries[2].id, false);
 	assert.ok("why" in r && /Anthropic/.test(r.why));
 });
 
 test("routing: no text marker for the cut takes the text brief instead of cancelling", () => {
 	const { entries, sent } = session();
 	const image = add({ type: "message", message: { role: "user", content: [{ type: "image", data: "AA==", mimeType: "image/png" }], timestamp: n + 1 } });
-	const r = conversationToSend("manual", captured(sent), model, [...entries, image], image.id);
+	const r = conversationToSend("manual", captured(sent), model, [...entries, image], image.id, false);
 	assert.ok("why" in r && /no text/.test(r.why));
+});
+
+// Review item 5.1 (2026-12-14): with pi's images.blockImages on, the summary must not send images. pi removes them only
+// inside its own request conversion, which extensions can't reach, so such a conversation takes the text brief.
+test("routing: images.blockImages on and an image in the conversation take the text brief; off keeps the cached path", () => {
+	const { entries } = session();
+	const shot = add({ type: "message", message: { role: "user", content: [{ type: "text", text: "see screenshot" }, { type: "image", data: "AA==", mimeType: "image/png" }], timestamp: n + 1 } });
+	const reply = assistant("seen");
+	const all = [...entries, shot, reply];
+	const sent = all.slice(0, 7).map(msg);
+	const blocked = conversationToSend("manual", captured(sent), model, all, entries[2].id, true);
+	assert.ok("why" in blocked && /image/.test(blocked.why));
+	assert.ok("messages" in conversationToSend("manual", captured(sent), model, all, entries[2].id, false));
+	assert.ok("messages" in conversationToSend("manual", captured(entries.slice(0, 5).map(msg)), model, entries, entries[2].id, true), "no image: cached path");
 });
